@@ -72,6 +72,15 @@
           </label>
 
           <label>
+            Section build
+            <select id="sectionBuildSelect">
+              <option value="all">All segments</option>
+              <option value="ordered">Build in order</option>
+              <option value="random">Random add/remove</option>
+            </select>
+          </label>
+
+          <label>
             Fiber count
             <input id="fiberCount" type="range" min="4" max="48" value="22" />
           </label>
@@ -119,6 +128,6 @@
         panel.textContent = `Async error: ${event.reason?.message ?? event.reason}`;
       });
     </script>
-    <script type="module" src="./src/main.js?v=20260627-11"></script>
+    <script type="module" src="./src/main.js?v=20260627-18"></script>
   </body>
 </html>

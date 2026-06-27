@@ -35,6 +35,9 @@ renders:
 - Surface texture picker: woven grid, contour bands, or speckled grain.
   The default texture is speckled grain.
 - Surface alpha picker: auto, opaque, or transparent.
+- Section build picker: show all `S2` base segments, grow them in order, or
+  randomly add/remove segments over time. Random mode starts with 40% of the
+  available segments selected.
 - Fiber count slider.
 - Surface opacity slider.
 - Toggles for fibers, lifted surface, base sphere, depth cues, and animation.
@@ -93,8 +96,12 @@ Open the app in Meta Quest Browser and press `Enter VR`.
 
 WebXR requires a secure origin. `localhost` is allowed, but opening a plain `http://<your-pc-ip>:8000` page from the headset usually is not. For headset testing from another device, serve the app over HTTPS or tunnel it through an HTTPS URL.
 
-In VR, the scene starts in front of you at a smaller scale. Controller-based
-grabbing, panning, zooming, and reset controls are planned next.
+In VR, the scene starts in front of you at a smaller scale. Hold either trigger
+or grip and move/rotate your controller to rotate the visualization. Use the
+right thumbstick up/down to zoom. Press the right-side secondary button such as
+`B` to exit VR. If the browser maps Quest face buttons differently, either
+right-side face button will request exit. WebXR foveation is set to `0` for
+full-resolution rendering.
 
 ## Tests
 

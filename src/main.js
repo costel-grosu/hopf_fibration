@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-11";
+import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-18";
 import {
   buildFiberGeometry,
   buildSurfaceGeometry,
   samplePresetBaseSets,
-} from "./hopf_math.js?v=20260627-11";
+} from "./hopf_math.js?v=20260627-18";
 
 const errorPanel = document.querySelector("#errorPanel");
 
@@ -31,6 +31,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.xr.enabled = true;
+renderer.xr.setFoveation?.(0);
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x090a0d, 0.035);
@@ -76,6 +77,7 @@ const projectionSelect = document.querySelector("#projectionSelect");
 const surfaceStyleSelect = document.querySelector("#surfaceStyleSelect");
 const surfaceTextureSelect = document.querySelector("#surfaceTextureSelect");
 const surfaceAlphaSelect = document.querySelector("#surfaceAlphaSelect");
+const sectionBuildSelect = document.querySelector("#sectionBuildSelect");
 const fiberCountInput = document.querySelector("#fiberCount");
 const surfaceOpacityInput = document.querySelector("#surfaceOpacity");
 const showFibersInput = document.querySelector("#showFibers");
@@ -103,13 +105,65 @@ let state = {
   stopped: false,
   phase: 0,
   lastPhaseRebuild: 0,
+  lastBuildStep: 0,
+  orderedVisibleSegments: 1,
+  randomVisibleSegments: new Set(),
+  randomSegmentCount: 1,
+  buildSignature: "",
   preset: SECTION_PRESETS[0],
 };
 
 let liveSurfaceMaterials = [];
 const cameraWorldQuaternion = new THREE.Quaternion();
 const rigWorldQuaternion = new THREE.Quaternion();
+const controllerWorldQuaternion = new THREE.Quaternion();
+const previousControllerQuaternion = new THREE.Quaternion();
+const controllerDeltaQuaternion = new THREE.Quaternion();
+const controllerWorldPosition = new THREE.Vector3();
+const rigWorldPosition = new THREE.Vector3();
+const previousGrabVector = new THREE.Vector3();
+const currentGrabVector = new THREE.Vector3();
+const grabDeltaQuaternion = new THREE.Quaternion();
 const surfaceTextures = createSurfaceTextures();
+const xrControllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
+const xrInputState = {
+  rotatingController: null,
+  previousExitPressed: false,
+};
+
+for (const [index, controller] of xrControllers.entries()) {
+  controller.userData.xrIndex = index;
+  controller.userData.isSelecting = false;
+  controller.userData.isSqueezing = false;
+  controller.userData.handedness = "";
+  controller.userData.inputSource = null;
+  controller.addEventListener("connected", (event) => {
+    controller.userData.handedness = event.data?.handedness ?? "";
+    controller.userData.inputSource = event.data ?? null;
+  });
+  controller.addEventListener("disconnected", () => {
+    controller.userData.isSelecting = false;
+    controller.userData.isSqueezing = false;
+    if (xrInputState.rotatingController === controller) {
+      xrInputState.rotatingController = null;
+    }
+    controller.userData.handedness = "";
+    controller.userData.inputSource = null;
+  });
+  controller.addEventListener("selectstart", () => {
+    controller.userData.isSelecting = true;
+  });
+  controller.addEventListener("selectend", () => {
+    controller.userData.isSelecting = false;
+  });
+  controller.addEventListener("squeezestart", () => {
+    controller.userData.isSqueezing = true;
+  });
+  controller.addEventListener("squeezeend", () => {
+    controller.userData.isSqueezing = false;
+  });
+  scene.add(controller);
+}
 
 const baseSphere = new THREE.Mesh(
   new THREE.SphereGeometry(1, 48, 24),
@@ -225,12 +279,16 @@ function rebuildVisualization() {
     CONFIG.hopf.curveSamples,
     CONFIG.hopf.basePoleMargin,
   );
+  const buildMode = sectionBuildSelect.value;
+  const segmentCount = countBuildSegments(baseSets);
+  resetBuildStateIfNeeded(state.preset.id, buildMode, segmentCount);
+  const displayBaseSets = applySectionBuildMode(baseSets, buildMode);
   let totalFibers = 0;
   let surfaceCount = 0;
 
-  makeBaseTraces(baseSets);
+  makeBaseTraces(displayBaseSets);
 
-  for (const baseSet of baseSets) {
+  for (const baseSet of displayBaseSets) {
     const colorA = new THREE.Color(baseSet.colorA);
     const colorB = new THREE.Color(baseSet.colorB);
     totalFibers += baseSet.visibleFiberPoints.length;
@@ -273,7 +331,189 @@ function rebuildVisualization() {
   scene.fog.density = showDepthInput.checked ? 0.035 : 0;
   modeText.textContent = state.preset.description;
   projectionBadge.textContent = projection;
-  statsText.textContent = `${totalFibers} fibers, ${surfaceCount} surfaces`;
+  statsText.textContent = buildMode === "all"
+    ? `${totalFibers} fibers, ${surfaceCount} surfaces`
+    : `${visibleBuildSegmentCount()} / ${segmentCount} S2 segments`;
+}
+
+function countBuildSegments(baseSets) {
+  return baseSets.reduce((sum, baseSet) => {
+    if (baseSet.kind === "curve") {
+      return sum + Math.max(1, baseSet.surfacePoints.length - 1);
+    }
+    return sum + baseSet.visibleFiberPoints.length;
+  }, 0);
+}
+
+function resetBuildStateIfNeeded(presetId, mode, segmentCount) {
+  const signature = `${presetId}:${mode}:${segmentCount}`;
+  if (signature === state.buildSignature) {
+    return;
+  }
+
+  state.buildSignature = signature;
+  state.lastBuildStep = performance.now();
+  state.orderedVisibleSegments = 1;
+  state.randomSegmentCount = Math.min(segmentCount, Math.max(1, Math.round(segmentCount * 0.4)));
+  state.randomVisibleSegments = new Set();
+
+  const initialKeys = Array.from({ length: segmentCount }, (_, index) => index);
+  shuffleInPlace(initialKeys);
+  for (const key of initialKeys.slice(0, state.randomSegmentCount)) {
+    state.randomVisibleSegments.add(key);
+  }
+}
+
+function applySectionBuildMode(baseSets, mode) {
+  if (mode === "all") {
+    return baseSets;
+  }
+
+  const selected = mode === "ordered"
+    ? makeOrderedSegmentSet(baseSets, state.orderedVisibleSegments)
+    : state.randomVisibleSegments;
+  const result = [];
+  let segmentCursor = 0;
+
+  baseSets.forEach((baseSet, baseSetIndex) => {
+    if (baseSet.kind !== "curve") {
+      const points = [];
+      for (const point of baseSet.visibleFiberPoints) {
+        if (selected.has(segmentCursor)) {
+          points.push(point);
+        }
+        segmentCursor += 1;
+      }
+      if (points.length > 0) {
+        result.push({
+          ...baseSet,
+          surfacePoints: points,
+          visibleFiberPoints: points,
+        });
+      }
+      return;
+    }
+
+    const segmentRuns = [];
+    let activeRun = null;
+    const segmentTotal = Math.max(1, baseSet.surfacePoints.length - 1);
+    for (let segmentIndex = 0; segmentIndex < segmentTotal; segmentIndex += 1) {
+      const selectedSegment = selected.has(segmentCursor);
+      if (selectedSegment && !activeRun) {
+        activeRun = [segmentIndex, segmentIndex + 1];
+      } else if (selectedSegment && activeRun) {
+        activeRun[1] = segmentIndex + 1;
+      } else if (!selectedSegment && activeRun) {
+        segmentRuns.push(activeRun);
+        activeRun = null;
+      }
+      segmentCursor += 1;
+    }
+    if (activeRun) {
+      segmentRuns.push(activeRun);
+    }
+
+    for (const [start, end] of segmentRuns) {
+      const surfacePoints = baseSet.surfacePoints.slice(start, end + 1);
+      result.push({
+        ...baseSet,
+        key: `${baseSetIndex}:${start}:${end}`,
+        surfacePoints,
+        visibleFiberPoints: pickVisiblePointsFromRun(surfacePoints),
+      });
+    }
+  });
+
+  return result;
+}
+
+function makeOrderedSegmentSet(baseSets, visibleCount) {
+  const selected = new Set();
+  const total = countBuildSegments(baseSets);
+  for (let index = 0; index < Math.min(total, visibleCount); index += 1) {
+    selected.add(index);
+  }
+  return selected;
+}
+
+function pickVisiblePointsFromRun(points) {
+  if (points.length <= 2) {
+    return points;
+  }
+
+  const middle = points[Math.floor(points.length / 2)];
+  return [points[0], middle, points[points.length - 1]];
+}
+
+function visibleBuildSegmentCount() {
+  if (sectionBuildSelect.value === "ordered") {
+    return state.orderedVisibleSegments;
+  }
+  if (sectionBuildSelect.value === "random") {
+    return state.randomVisibleSegments.size;
+  }
+  return 0;
+}
+
+function stepSectionBuildAnimation() {
+  const mode = sectionBuildSelect.value;
+  if (mode === "all") {
+    return;
+  }
+
+  const count = Number(fiberCountInput.value);
+  const baseSets = samplePresetBaseSets(
+    state.preset,
+    count,
+    CONFIG.hopf.curveSamples,
+    CONFIG.hopf.basePoleMargin,
+  );
+  const segmentCount = countBuildSegments(baseSets);
+  resetBuildStateIfNeeded(state.preset.id, mode, segmentCount);
+
+  if (mode === "ordered") {
+    state.orderedVisibleSegments = (state.orderedVisibleSegments % Math.max(1, segmentCount)) + 1;
+  } else {
+    stepRandomSegments(segmentCount);
+  }
+
+  rebuildVisualization();
+}
+
+function stepRandomSegments(segmentCount) {
+  if (segmentCount <= 1) {
+    state.randomVisibleSegments = new Set([0]);
+    return;
+  }
+
+  const shouldAdd = state.randomVisibleSegments.size <= 1
+    || (state.randomVisibleSegments.size < segmentCount && Math.random() > 0.48);
+  const candidates = [];
+
+  for (let index = 0; index < segmentCount; index += 1) {
+    const visible = state.randomVisibleSegments.has(index);
+    if ((shouldAdd && !visible) || (!shouldAdd && visible)) {
+      candidates.push(index);
+    }
+  }
+
+  if (candidates.length === 0) {
+    return;
+  }
+
+  const key = candidates[Math.floor(Math.random() * candidates.length)];
+  if (shouldAdd) {
+    state.randomVisibleSegments.add(key);
+  } else {
+    state.randomVisibleSegments.delete(key);
+  }
+}
+
+function shuffleInPlace(items) {
+  for (let index = items.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [items[index], items[swapIndex]] = [items[swapIndex], items[index]];
+  }
 }
 
 function createSurfaceMaterial(colorA, colorB, opacity, style, alphaMode, textureName) {
@@ -483,6 +723,12 @@ function render(time) {
     }
   }
 
+  if (!state.paused && sectionBuildSelect.value !== "all" && time - state.lastBuildStep > 620) {
+    state.lastBuildStep = time;
+    stepSectionBuildAnimation();
+  }
+
+  updateVrControllerControls();
   controls.update();
   syncBaseInsetOrientation();
   renderer.render(scene, camera);
@@ -506,11 +752,126 @@ async function enterVr() {
     });
     rig.position.fromArray(CONFIG.vr.position);
     rig.scale.setScalar(CONFIG.vr.initialScale);
+    xrInputState.rotatingController = null;
+    xrInputState.previousExitPressed = false;
+    session.addEventListener("end", () => {
+      xrInputState.rotatingController = null;
+      xrInputState.previousExitPressed = false;
+      vrButton.textContent = "Enter VR";
+    });
     await renderer.xr.setSession(session);
   } catch (error) {
     console.warn("Unable to start WebXR session", error);
     vrButton.textContent = "VR blocked";
   }
+}
+
+function updateVrControllerControls() {
+  const session = renderer.xr.getSession();
+  if (!session) {
+    return;
+  }
+
+  let exitPressed = false;
+  let activeController = null;
+
+  for (const controller of xrControllers) {
+    const inputSource = controller.inputSource ?? controller.userData.inputSource;
+    const gamepad = inputSource?.gamepad;
+    if (gamepad) {
+      exitPressed = exitPressed || Boolean(gamepad.buttons[4]?.pressed || gamepad.buttons[5]?.pressed);
+      updateVrThumbstickZoom(controller, gamepad);
+    }
+
+    if ((controller.userData.isSelecting || controller.userData.isSqueezing) && !activeController) {
+      activeController = controller;
+    }
+  }
+
+  if (exitPressed && !xrInputState.previousExitPressed) {
+    session.end();
+    xrInputState.previousExitPressed = true;
+    return;
+  }
+  xrInputState.previousExitPressed = exitPressed;
+
+  if (!activeController) {
+    xrInputState.rotatingController = null;
+    return;
+  }
+
+  rig.getWorldPosition(rigWorldPosition);
+  activeController.getWorldPosition(controllerWorldPosition);
+  currentGrabVector.copy(controllerWorldPosition).sub(rigWorldPosition);
+  if (xrInputState.rotatingController !== activeController) {
+    xrInputState.rotatingController = activeController;
+    previousGrabVector.copy(currentGrabVector);
+    activeController.getWorldQuaternion(controllerWorldQuaternion);
+    previousControllerQuaternion.copy(controllerWorldQuaternion);
+    return;
+  }
+
+  if (previousGrabVector.lengthSq() > 0.0001 && currentGrabVector.lengthSq() > 0.0001) {
+    grabDeltaQuaternion.setFromUnitVectors(
+      currentGrabVector.clone().normalize(),
+      previousGrabVector.clone().normalize(),
+    );
+    rig.quaternion.premultiply(grabDeltaQuaternion);
+  }
+
+  activeController.getWorldQuaternion(controllerWorldQuaternion);
+  controllerDeltaQuaternion.copy(previousControllerQuaternion).multiply(controllerWorldQuaternion.clone().invert());
+  rig.quaternion.premultiply(controllerDeltaQuaternion);
+  previousGrabVector.copy(currentGrabVector);
+  previousControllerQuaternion.copy(controllerWorldQuaternion);
+}
+
+function updateVrThumbstickZoom(controller, gamepad) {
+  if (!isZoomController(controller)) {
+    return;
+  }
+
+  const yAxis = getVrThumbstickYAxis(gamepad);
+  if (Math.abs(yAxis) < 0.18) {
+    return;
+  }
+
+  const zoomFactor = Math.exp(-yAxis * 0.045);
+  const nextScale = THREE.MathUtils.clamp(rig.scale.x * zoomFactor, 0.08, 2.4);
+  rig.scale.setScalar(nextScale);
+}
+
+function isZoomController(controller) {
+  if (controller.userData.handedness === "right") {
+    return true;
+  }
+
+  return controller.userData.handedness === "";
+}
+
+function getVrThumbstickYAxis(gamepad) {
+  const verticalAxisIndices = [3, 1, 5];
+  let bestAxis = 0;
+
+  for (const index of verticalAxisIndices) {
+    const axis = gamepad.axes[index] ?? 0;
+    if (Math.abs(axis) > Math.abs(bestAxis)) {
+      bestAxis = axis;
+    }
+  }
+
+  if (Math.abs(bestAxis) > 0.01) {
+    return bestAxis;
+  }
+
+  for (let index = 1; index < gamepad.axes.length; index += 2) {
+    const axis = gamepad.axes[index] ?? 0;
+    if (Math.abs(axis) > Math.abs(bestAxis)) {
+      bestAxis = axis;
+    }
+  }
+
+  return bestAxis;
 }
 
 function onResize() {
@@ -540,6 +901,7 @@ function syncBaseInsetOrientation() {
   surfaceStyleSelect,
   surfaceTextureSelect,
   surfaceAlphaSelect,
+  sectionBuildSelect,
   fiberCountInput,
   surfaceOpacityInput,
   showFibersInput,
