@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hopf Fibration</title>
+    <link rel="stylesheet" href="./styles/main.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/build/three.module.js",
+          "three/addons/": "./vendor/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="scene"></canvas>
+
+      <section class="hud" aria-label="Visualization controls">
+        <div class="hud__top">
+          <div>
+            <h1>Hopf Fibration</h1>
+            <p id="modeText">Fibers over a latitude ring on S2</p>
+          </div>
+          <button id="vrButton" class="button button--primary" type="button">Enter VR</button>
+        </div>
+
+        <div class="control-grid">
+          <label>
+            Section
+            <select id="sectionSelect"></select>
+          </label>
+
+          <label>
+            Projection
+            <select id="projectionSelect">
+              <option value="stereographic">Stereographic</option>
+              <option value="perspective">Perspective</option>
+            </select>
+          </label>
+
+          <label>
+            Fiber count
+            <input id="fiberCount" type="range" min="4" max="48" value="22" />
+          </label>
+
+          <label>
+            Surface opacity
+            <input id="surfaceOpacity" type="range" min="0" max="85" value="28" />
+          </label>
+        </div>
+
+        <div class="toggles" aria-label="Visual layers">
+          <label><input id="showFibers" type="checkbox" checked /> Fibers</label>
+          <label><input id="showSurface" type="checkbox" checked /> Surface</label>
+          <label><input id="showBase" type="checkbox" checked /> Base sphere</label>
+          <label><input id="showDepth" type="checkbox" checked /> Depth cues</label>
+          <label><input id="animatePhase" type="checkbox" checked /> Animate</label>
+        </div>
+
+        <div class="actions">
+          <button id="pauseButton" class="button" type="button">Pause simulation</button>
+          <button id="stopButton" class="button" type="button">Stop rendering</button>
+          <button id="resetButton" class="button" type="button">Reset view</button>
+        </div>
+      </section>
+
+      <aside class="readout" aria-label="Current projection details">
+        <span id="projectionBadge">stereographic</span>
+        <span id="statsText">0 fibers</span>
+      </aside>
+
+      <aside id="errorPanel" class="error-panel" hidden></aside>
+    </main>
+
+    <script>
+      window.addEventListener("error", (event) => {
+        const panel = document.querySelector("#errorPanel");
+        if (!panel) return;
+        panel.hidden = false;
+        panel.textContent = `Startup error: ${event.message}`;
+      });
+      window.addEventListener("unhandledrejection", (event) => {
+        const panel = document.querySelector("#errorPanel");
+        if (!panel) return;
+        panel.hidden = false;
+        panel.textContent = `Async error: ${event.reason?.message ?? event.reason}`;
+      });
+    </script>
+    <script type="module" src="./src/main.js?v=20260627-2"></script>
+  </body>
+</html>
