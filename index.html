@@ -42,6 +42,36 @@
           </label>
 
           <label>
+            Surface style
+            <select id="surfaceStyleSelect">
+              <option value="solid">Solid</option>
+              <option value="textured" selected>Textured opaque</option>
+              <option value="glass">Glass</option>
+              <option value="bands">Animated bands</option>
+              <option value="normals">Normal colors</option>
+              <option value="wire">Wire surface</option>
+            </select>
+          </label>
+
+          <label>
+            Surface texture
+            <select id="surfaceTextureSelect">
+              <option value="weave">Woven grid</option>
+              <option value="contours">Contour bands</option>
+              <option value="grain" selected>Speckled grain</option>
+            </select>
+          </label>
+
+          <label>
+            Surface alpha
+            <select id="surfaceAlphaSelect">
+              <option value="auto">Auto</option>
+              <option value="opaque">Opaque</option>
+              <option value="transparent">Transparent</option>
+            </select>
+          </label>
+
+          <label>
             Fiber count
             <input id="fiberCount" type="range" min="4" max="48" value="22" />
           </label>
@@ -57,7 +87,7 @@
           <label><input id="showSurface" type="checkbox" checked /> Surface</label>
           <label><input id="showBase" type="checkbox" checked /> Base sphere</label>
           <label><input id="showDepth" type="checkbox" checked /> Depth cues</label>
-          <label><input id="animatePhase" type="checkbox" checked /> Animate</label>
+          <label><input id="animatePhase" type="checkbox" /> Animate</label>
         </div>
 
         <div class="actions">
@@ -89,6 +119,6 @@
         panel.textContent = `Async error: ${event.reason?.message ?? event.reason}`;
       });
     </script>
-    <script type="module" src="./src/main.js?v=20260627-2"></script>
+    <script type="module" src="./src/main.js?v=20260627-11"></script>
   </body>
 </html>

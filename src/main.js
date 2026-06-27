@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-2";
+import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-11";
 import {
   buildFiberGeometry,
   buildSurfaceGeometry,
-  samplePresetBasePoints,
-} from "./hopf_math.js?v=20260627-2";
+  samplePresetBaseSets,
+} from "./hopf_math.js?v=20260627-11";
 
 const errorPanel = document.querySelector("#errorPanel");
 
@@ -42,6 +42,7 @@ const camera = new THREE.PerspectiveCamera(
   CONFIG.camera.far,
 );
 camera.position.fromArray(CONFIG.camera.position);
+scene.add(camera);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -54,7 +55,10 @@ const fiberGroup = new THREE.Group();
 const baseGroup = new THREE.Group();
 const surfaceGroup = new THREE.Group();
 const baseTraceGroup = new THREE.Group();
-rig.add(surfaceGroup, fiberGroup, baseGroup);
+rig.add(surfaceGroup, fiberGroup);
+camera.add(baseGroup);
+baseGroup.renderOrder = 20;
+baseGroup.scale.setScalar(0.48);
 
 const ambient = new THREE.HemisphereLight(0xddeffd, 0x182017, 1.7);
 scene.add(ambient);
@@ -69,6 +73,9 @@ scene.add(fill);
 
 const sectionSelect = document.querySelector("#sectionSelect");
 const projectionSelect = document.querySelector("#projectionSelect");
+const surfaceStyleSelect = document.querySelector("#surfaceStyleSelect");
+const surfaceTextureSelect = document.querySelector("#surfaceTextureSelect");
+const surfaceAlphaSelect = document.querySelector("#surfaceAlphaSelect");
 const fiberCountInput = document.querySelector("#fiberCount");
 const surfaceOpacityInput = document.querySelector("#surfaceOpacity");
 const showFibersInput = document.querySelector("#showFibers");
@@ -99,27 +106,39 @@ let state = {
   preset: SECTION_PRESETS[0],
 };
 
+let liveSurfaceMaterials = [];
+const cameraWorldQuaternion = new THREE.Quaternion();
+const rigWorldQuaternion = new THREE.Quaternion();
+const surfaceTextures = createSurfaceTextures();
+
 const baseSphere = new THREE.Mesh(
   new THREE.SphereGeometry(1, 48, 24),
-  new THREE.MeshStandardMaterial({
+  new THREE.MeshBasicMaterial({
     color: 0x1b3034,
     transparent: true,
-    opacity: 0.16,
-    roughness: 0.75,
-    metalness: 0,
+    opacity: 0.34,
+    depthTest: false,
+    depthWrite: false,
   }),
 );
 baseSphere.scale.setScalar(0.86);
-baseSphere.position.set(-3.1, -1.8, 0);
 baseGroup.add(baseSphere);
 
 const baseWire = new THREE.LineSegments(
   new THREE.WireframeGeometry(new THREE.SphereGeometry(0.862, 24, 12)),
-  new THREE.LineBasicMaterial({ color: 0x8fb9b4, transparent: true, opacity: 0.22 }),
+  new THREE.LineBasicMaterial({
+    color: 0x8fb9b4,
+    transparent: true,
+    opacity: 0.38,
+    depthTest: false,
+    depthWrite: false,
+  }),
 );
 baseWire.position.copy(baseSphere.position);
 baseGroup.add(baseWire);
 baseGroup.add(baseTraceGroup);
+positionBaseInset();
+syncBaseInsetOrientation();
 
 function disposeObject(object) {
   object.traverse((child) => {
@@ -143,95 +162,287 @@ function clearGroup(group) {
   }
 }
 
-function makeBaseTrace(basePoints, color) {
+function makeBaseTraces(baseSets) {
   clearGroup(baseTraceGroup);
 
-  const positions = [];
-  for (const point of basePoints) {
-    positions.push(
-      baseSphere.position.x + point.x * 0.89,
-      baseSphere.position.y + point.z * 0.89,
-      baseSphere.position.z + point.y * 0.89,
-    );
-  }
+  for (const baseSet of baseSets) {
+    const color = baseSet.colorB ?? baseSet.colorA;
+    const positions = [];
+    for (const point of baseSet.visibleFiberPoints) {
+      positions.push(
+        baseSphere.position.x + point.x * 0.89,
+        baseSphere.position.y + point.z * 0.89,
+        baseSphere.position.z + point.y * 0.89,
+      );
+    }
 
-  const pointGeometry = new THREE.BufferGeometry();
-  pointGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  const points = new THREE.Points(
-    pointGeometry,
-    new THREE.PointsMaterial({ color, size: 0.045, sizeAttenuation: true }),
-  );
-  baseTraceGroup.add(points);
-
-  if (basePoints.length > 2 && state.preset.kind === "curve") {
-    const lineGeometry = new THREE.BufferGeometry();
-    lineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    baseTraceGroup.add(
-      new THREE.Line(
-        lineGeometry,
-        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }),
-      ),
+    const pointGeometry = new THREE.BufferGeometry();
+    pointGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    const points = new THREE.Points(
+      pointGeometry,
+      new THREE.PointsMaterial({
+        color,
+        size: 0.045,
+        sizeAttenuation: true,
+        depthTest: false,
+        depthWrite: false,
+      }),
     );
+    points.renderOrder = 21;
+    baseTraceGroup.add(points);
+
+    if (baseSet.kind === "curve" && baseSet.visibleFiberPoints.length > 2) {
+      const lineGeometry = new THREE.BufferGeometry();
+      lineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      baseTraceGroup.add(
+        new THREE.Line(
+          lineGeometry,
+          new THREE.LineBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.88,
+            depthTest: false,
+            depthWrite: false,
+          }),
+        ),
+      );
+    }
   }
 }
 
 function rebuildVisualization() {
   clearGroup(fiberGroup);
   clearGroup(surfaceGroup);
+  liveSurfaceMaterials = [];
 
   state.preset = SECTION_PRESETS.find((preset) => preset.id === sectionSelect.value) ?? SECTION_PRESETS[0];
   const projection = projectionSelect.value;
   const count = Number(fiberCountInput.value);
   const surfaceOpacity = Number(surfaceOpacityInput.value) / 100;
-  const basePoints = samplePresetBasePoints(
+  const baseSets = samplePresetBaseSets(
     state.preset,
-    state.preset.kind === "points" ? count : CONFIG.hopf.curveSamples,
+    count,
+    CONFIG.hopf.curveSamples,
+    CONFIG.hopf.basePoleMargin,
   );
-  const visibleFiberPoints =
-    state.preset.kind === "points" ? basePoints : samplePresetBasePoints(state.preset, count);
+  let totalFibers = 0;
+  let surfaceCount = 0;
 
-  const colorA = new THREE.Color(state.preset.colorA);
-  const colorB = new THREE.Color(state.preset.colorB);
-  makeBaseTrace(visibleFiberPoints, state.preset.colorB);
+  makeBaseTraces(baseSets);
 
-  visibleFiberPoints.forEach((basePoint, index) => {
-    const color = colorA.clone().lerp(colorB, index / Math.max(1, visibleFiberPoints.length - 1));
-    const material = new THREE.LineBasicMaterial({
-      color,
-      transparent: true,
-      opacity: showDepthInput.checked ? 0.82 : 1,
+  for (const baseSet of baseSets) {
+    const colorA = new THREE.Color(baseSet.colorA);
+    const colorB = new THREE.Color(baseSet.colorB);
+    totalFibers += baseSet.visibleFiberPoints.length;
+
+    baseSet.visibleFiberPoints.forEach((basePoint, index) => {
+      const color = colorA.clone().lerp(colorB, index / Math.max(1, baseSet.visibleFiberPoints.length - 1));
+      const material = new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity: showDepthInput.checked ? 0.82 : 1,
+      });
+      const line = new THREE.Line(
+        buildFiberGeometry(basePoint, projection, CONFIG.hopf, state.phase),
+        material,
+      );
+      fiberGroup.add(line);
     });
-    const line = new THREE.Line(
-      buildFiberGeometry(basePoint, projection, CONFIG.hopf, state.phase),
-      material,
-    );
-    fiberGroup.add(line);
-  });
 
-  if (state.preset.kind === "curve") {
-    const material = new THREE.MeshStandardMaterial({
-      color: state.preset.colorA,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: surfaceOpacity,
-      roughness: 0.48,
-      metalness: 0.08,
-      depthWrite: surfaceOpacity > 0.42,
-    });
-    const mesh = new THREE.Mesh(
-      buildSurfaceGeometry(basePoints, projection, CONFIG.hopf, state.phase),
-      material,
-    );
-    surfaceGroup.add(mesh);
+    if (baseSet.kind === "curve") {
+      const material = createSurfaceMaterial(
+        baseSet.colorA,
+        baseSet.colorB,
+        surfaceOpacity,
+        surfaceStyleSelect.value,
+        surfaceAlphaSelect.value,
+        surfaceTextureSelect.value,
+      );
+      const mesh = new THREE.Mesh(
+        buildSurfaceGeometry(baseSet.surfacePoints, projection, CONFIG.hopf, state.phase),
+        material,
+      );
+      surfaceGroup.add(mesh);
+      surfaceCount += 1;
+    }
   }
 
   fiberGroup.visible = showFibersInput.checked;
-  surfaceGroup.visible = showSurfaceInput.checked && state.preset.kind === "curve";
+  surfaceGroup.visible = showSurfaceInput.checked && surfaceCount > 0;
   baseGroup.visible = showBaseInput.checked;
   scene.fog.density = showDepthInput.checked ? 0.035 : 0;
   modeText.textContent = state.preset.description;
   projectionBadge.textContent = projection;
-  statsText.textContent = `${visibleFiberPoints.length} fibers`;
+  statsText.textContent = `${totalFibers} fibers, ${surfaceCount} surfaces`;
+}
+
+function createSurfaceMaterial(colorA, colorB, opacity, style, alphaMode, textureName) {
+  const resolvedOpacity = alphaMode === "opaque" ? 1 : opacity;
+  const isOpaque = alphaMode === "opaque";
+  const isTransparent = !isOpaque;
+
+  if (style === "textured") {
+    const texture = surfaceTextures[textureName] ?? surfaceTextures.weave;
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texture,
+      side: THREE.DoubleSide,
+      transparent: false,
+      opacity: 1,
+      roughness: 0.64,
+      metalness: 0.02,
+      depthWrite: true,
+    });
+  }
+
+  if (style === "glass") {
+    return new THREE.MeshPhysicalMaterial({
+      color: colorA,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: alphaMode === "transparent" ? Math.min(0.55, opacity + 0.18) : Math.min(0.75, opacity + 0.28),
+      roughness: 0.12,
+      metalness: 0,
+      transmission: 0.2,
+      thickness: 0.45,
+      depthWrite: false,
+    });
+  }
+
+  if (style === "wire") {
+    return new THREE.MeshBasicMaterial({
+      color: colorB,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: alphaMode === "opaque" ? 1 : Math.max(0.18, opacity),
+      wireframe: true,
+      depthWrite: false,
+    });
+  }
+
+  if (style === "bands" || style === "normals") {
+    const material = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      transparent: isTransparent,
+      depthWrite: isOpaque || resolvedOpacity > 0.5,
+      uniforms: {
+        colorA: { value: new THREE.Color(colorA) },
+        colorB: { value: new THREE.Color(colorB) },
+        opacity: { value: resolvedOpacity },
+        time: { value: state.phase },
+        mode: { value: style === "bands" ? 1 : 2 },
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vPosition;
+
+        void main() {
+          vNormal = normalize(normalMatrix * normal);
+          vPosition = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 colorA;
+        uniform vec3 colorB;
+        uniform float opacity;
+        uniform float time;
+        uniform int mode;
+        varying vec3 vNormal;
+        varying vec3 vPosition;
+
+        void main() {
+          vec3 normalColor = normalize(vNormal) * 0.5 + 0.5;
+          float bands = 0.5 + 0.5 * sin(vPosition.x * 2.8 + vPosition.y * 4.4 + vPosition.z * 3.2 + time * 5.0);
+          float rim = pow(1.0 - abs(vNormal.z), 1.7);
+          vec3 bandColor = mix(colorA, colorB, smoothstep(0.2, 0.9, bands));
+          vec3 color = mode == 2 ? mix(normalColor, colorB, 0.22) : mix(bandColor, vec3(1.0), rim * 0.18);
+          gl_FragColor = vec4(color, opacity);
+        }
+      `,
+    });
+    liveSurfaceMaterials.push(material);
+    return material;
+  }
+
+  return new THREE.MeshStandardMaterial({
+    color: colorA,
+    side: THREE.DoubleSide,
+    transparent: isTransparent,
+    opacity: resolvedOpacity,
+    roughness: 0.48,
+    metalness: 0.08,
+    depthWrite: isOpaque || resolvedOpacity > 0.42,
+  });
+}
+
+function createSurfaceTextures() {
+  return {
+    weave: createProceduralTexture("weave"),
+    contours: createProceduralTexture("contours"),
+    grain: createProceduralTexture("grain"),
+  };
+}
+
+function createProceduralTexture(kind) {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  const image = context.createImageData(size, size);
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const index = (y * size + x) * 4;
+      const u = x / size;
+      const v = y / size;
+      let shade = 210;
+      let accent = 0;
+
+      if (kind === "weave") {
+        const vertical = Math.sin(u * Math.PI * 32) > 0.72 ? 1 : 0;
+        const horizontal = Math.sin(v * Math.PI * 32) > 0.72 ? 1 : 0;
+        const thread = Math.sin((u + v) * Math.PI * 12) * 14;
+        shade = 176 + vertical * 48 + horizontal * 34 + thread;
+        accent = vertical && horizontal ? 32 : 0;
+      } else if (kind === "contours") {
+        const radial = Math.hypot(u - 0.5, v - 0.5);
+        const rings = Math.sin((radial * 18 + u * 2.4 - v * 1.5) * Math.PI);
+        shade = rings > 0.18 ? 232 : 126;
+        accent = rings > 0.82 ? 48 : 0;
+      } else {
+        const noise = fract(Math.sin((x * 12.9898 + y * 78.233) * 0.015) * 43758.5453);
+        const fleck = noise > 0.92 ? 62 : 0;
+        const soft = Math.sin(u * Math.PI * 10) * Math.sin(v * Math.PI * 8) * 18;
+        shade = 168 + noise * 45 + soft + fleck;
+        accent = noise < 0.12 ? 36 : 0;
+      }
+
+      image.data[index] = clampByte(shade + accent);
+      image.data[index + 1] = clampByte(shade + (kind === "contours" ? 18 : 6));
+      image.data[index + 2] = clampByte(shade - (kind === "weave" ? 18 : 4));
+      image.data[index + 3] = 255;
+    }
+  }
+
+  context.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(kind === "grain" ? 4 : 3, kind === "grain" ? 4 : 3);
+  texture.anisotropy = 8;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function fract(value) {
+  return value - Math.floor(value);
+}
+
+function clampByte(value) {
+  return Math.max(0, Math.min(255, Math.round(value)));
 }
 
 function resetView() {
@@ -241,6 +452,8 @@ function resetView() {
   camera.position.fromArray(CONFIG.camera.position);
   controls.target.set(0, 0, 0);
   controls.update();
+  positionBaseInset();
+  syncBaseInsetOrientation();
 }
 
 function setPaused(paused) {
@@ -255,6 +468,10 @@ function stopRendering() {
 }
 
 function render(time) {
+  for (const material of liveSurfaceMaterials) {
+    material.uniforms.time.value = state.phase;
+  }
+
   if (!state.paused && animatePhaseInput.checked) {
     rig.rotation.y = Math.sin(time * 0.00018) * 0.18;
     rig.rotation.z = Math.cos(time * 0.00013) * 0.08;
@@ -267,6 +484,7 @@ function render(time) {
   }
 
   controls.update();
+  syncBaseInsetOrientation();
   renderer.render(scene, camera);
 }
 
@@ -298,12 +516,30 @@ async function enterVr() {
 function onResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  positionBaseInset();
   renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+function positionBaseInset() {
+  const distance = 3.25;
+  const padding = window.innerWidth < 680 ? 0.58 : 0.68;
+  const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * distance;
+  const halfWidth = halfHeight * camera.aspect;
+  baseGroup.position.set(halfWidth - padding, halfHeight - padding, -distance);
+}
+
+function syncBaseInsetOrientation() {
+  camera.getWorldQuaternion(cameraWorldQuaternion);
+  rig.getWorldQuaternion(rigWorldQuaternion);
+  baseGroup.quaternion.copy(cameraWorldQuaternion).invert().multiply(rigWorldQuaternion);
 }
 
 [
   sectionSelect,
   projectionSelect,
+  surfaceStyleSelect,
+  surfaceTextureSelect,
+  surfaceAlphaSelect,
   fiberCountInput,
   surfaceOpacityInput,
   showFibersInput,
