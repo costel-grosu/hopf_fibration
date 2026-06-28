@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-18";
+import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-35";
 import {
   buildFiberGeometry,
   buildSurfaceGeometry,
   samplePresetBaseSets,
-} from "./hopf_math.js?v=20260627-18";
+} from "./hopf_math.js?v=20260627-35";
 
 const errorPanel = document.querySelector("#errorPanel");
 
@@ -76,6 +76,7 @@ const sectionSelect = document.querySelector("#sectionSelect");
 const projectionSelect = document.querySelector("#projectionSelect");
 const surfaceStyleSelect = document.querySelector("#surfaceStyleSelect");
 const surfaceTextureSelect = document.querySelector("#surfaceTextureSelect");
+const surfacePaletteSelect = document.querySelector("#surfacePaletteSelect");
 const surfaceAlphaSelect = document.querySelector("#surfaceAlphaSelect");
 const sectionBuildSelect = document.querySelector("#sectionBuildSelect");
 const fiberCountInput = document.querySelector("#fiberCount");
@@ -92,13 +93,10 @@ const vrButton = document.querySelector("#vrButton");
 const modeText = document.querySelector("#modeText");
 const projectionBadge = document.querySelector("#projectionBadge");
 const statsText = document.querySelector("#statsText");
+const perfText = document.querySelector("#perfText");
 
-for (const preset of SECTION_PRESETS) {
-  const option = document.createElement("option");
-  option.value = preset.id;
-  option.textContent = preset.label;
-  sectionSelect.append(option);
-}
+populateSectionSelect();
+sectionSelect.value = "longitudes";
 
 let state = {
   paused: false,
@@ -109,6 +107,8 @@ let state = {
   orderedVisibleSegments: 1,
   randomVisibleSegments: new Set(),
   randomSegmentCount: 1,
+  scanProgress: 0,
+  lastVisibleBuildSegments: 0,
   buildSignature: "",
   preset: SECTION_PRESETS[0],
 };
@@ -130,6 +130,25 @@ const xrInputState = {
   rotatingController: null,
   previousExitPressed: false,
 };
+const perf = {
+  clearMs: 0,
+  sampleMs: 0,
+  fiberGeometryMs: 0,
+  surfaceGeometryMs: 0,
+  objectMs: 0,
+  rebuildTotalMs: 0,
+  updateMs: 0,
+  renderMs: 0,
+  frameMs: 0,
+  fps: 0,
+  lastFrameTime: 0,
+  lastDisplayUpdate: 0,
+};
+const BUILD_STEP_MS = 620;
+const SCAN_STEP_MS = 300;
+const SCAN_PROGRESS_STEP = 0.008;
+const SCAN_BAND_HALF_WIDTH = 0.34;
+const LONGITUDE_SCAN_HALF_WIDTH = 0.42;
 
 for (const [index, controller] of xrControllers.entries()) {
   controller.userData.xrIndex = index;
@@ -168,14 +187,16 @@ for (const [index, controller] of xrControllers.entries()) {
 const baseSphere = new THREE.Mesh(
   new THREE.SphereGeometry(1, 48, 24),
   new THREE.MeshBasicMaterial({
-    color: 0x1b3034,
+    color: 0x24484f,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.58,
     depthTest: false,
     depthWrite: false,
   }),
 );
 baseSphere.scale.setScalar(0.86);
+baseSphere.renderOrder = 20;
+baseSphere.frustumCulled = false;
 baseGroup.add(baseSphere);
 
 const baseWire = new THREE.LineSegments(
@@ -189,21 +210,33 @@ const baseWire = new THREE.LineSegments(
   }),
 );
 baseWire.position.copy(baseSphere.position);
+baseWire.renderOrder = 21;
+baseWire.frustumCulled = false;
 baseGroup.add(baseWire);
 baseGroup.add(baseTraceGroup);
 positionBaseInset();
 syncBaseInsetOrientation();
 
 function disposeObject(object) {
+  const disposedGeometries = new Set();
+  const disposedMaterials = new Set();
+
   object.traverse((child) => {
-    if (child.geometry) {
+    if (child.geometry && !disposedGeometries.has(child.geometry)) {
       child.geometry.dispose();
+      disposedGeometries.add(child.geometry);
     }
     if (child.material) {
       if (Array.isArray(child.material)) {
-        child.material.forEach((material) => material.dispose());
-      } else {
+        child.material.forEach((material) => {
+          if (!disposedMaterials.has(material)) {
+            material.dispose();
+            disposedMaterials.add(material);
+          }
+        });
+      } else if (!disposedMaterials.has(child.material)) {
         child.material.dispose();
+        disposedMaterials.add(child.material);
       }
     }
   });
@@ -243,88 +276,133 @@ function makeBaseTraces(baseSets) {
       }),
     );
     points.renderOrder = 21;
+    points.frustumCulled = false;
     baseTraceGroup.add(points);
 
-    if (baseSet.kind === "curve" && baseSet.visibleFiberPoints.length > 2) {
+    if (baseSet.kind === "curve" && baseSet.surfacePoints.length > 2) {
+      const linePositions = [];
+      for (const point of baseSet.surfacePoints) {
+        linePositions.push(
+          baseSphere.position.x + point.x * 0.89,
+          baseSphere.position.y + point.z * 0.89,
+          baseSphere.position.z + point.y * 0.89,
+        );
+      }
+
       const lineGeometry = new THREE.BufferGeometry();
-      lineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-      baseTraceGroup.add(
-        new THREE.Line(
-          lineGeometry,
-          new THREE.LineBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.88,
-            depthTest: false,
-            depthWrite: false,
-          }),
-        ),
+      lineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
+      const line = new THREE.Line(
+        lineGeometry,
+        new THREE.LineBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.88,
+          depthTest: false,
+          depthWrite: false,
+        }),
       );
+      line.renderOrder = 22;
+      line.frustumCulled = false;
+      baseTraceGroup.add(line);
     }
   }
 }
 
 function rebuildVisualization() {
+  const rebuildStart = performance.now();
+  const clearStart = performance.now();
   clearGroup(fiberGroup);
   clearGroup(surfaceGroup);
   liveSurfaceMaterials = [];
+  perf.clearMs = performance.now() - clearStart;
 
   state.preset = SECTION_PRESETS.find((preset) => preset.id === sectionSelect.value) ?? SECTION_PRESETS[0];
   const projection = projectionSelect.value;
   const count = Number(fiberCountInput.value);
   const surfaceOpacity = Number(surfaceOpacityInput.value) / 100;
+  const sampleStart = performance.now();
   const baseSets = samplePresetBaseSets(
     state.preset,
     count,
     CONFIG.hopf.curveSamples,
     CONFIG.hopf.basePoleMargin,
+    CONFIG.hopf.maxBaseSegmentChord,
   );
+  perf.sampleMs = performance.now() - sampleStart;
   const buildMode = sectionBuildSelect.value;
   const segmentCount = countBuildSegments(baseSets);
   resetBuildStateIfNeeded(state.preset.id, buildMode, segmentCount);
   const displayBaseSets = applySectionBuildMode(baseSets, buildMode);
+  perf.fiberGeometryMs = 0;
+  perf.surfaceGeometryMs = 0;
+  perf.objectMs = 0;
   let totalFibers = 0;
   let surfaceCount = 0;
 
+  const baseTraceStart = performance.now();
   makeBaseTraces(displayBaseSets);
+  perf.objectMs += performance.now() - baseTraceStart;
 
   for (const baseSet of displayBaseSets) {
+    const colorStart = performance.now();
     const colorA = new THREE.Color(baseSet.colorA);
     const colorB = new THREE.Color(baseSet.colorB);
     totalFibers += baseSet.visibleFiberPoints.length;
+    perf.objectMs += performance.now() - colorStart;
 
     baseSet.visibleFiberPoints.forEach((basePoint, index) => {
+      const objectStart = performance.now();
       const color = colorA.clone().lerp(colorB, index / Math.max(1, baseSet.visibleFiberPoints.length - 1));
       const material = new THREE.LineBasicMaterial({
         color,
         transparent: true,
         opacity: showDepthInput.checked ? 0.82 : 1,
       });
-      const line = new THREE.Line(
-        buildFiberGeometry(basePoint, projection, CONFIG.hopf, state.phase),
+      perf.objectMs += performance.now() - objectStart;
+
+      const geometryStart = performance.now();
+      const geometry = buildFiberGeometry(basePoint, projection, CONFIG.hopf, state.phase);
+      perf.fiberGeometryMs += performance.now() - geometryStart;
+
+      const lineStart = performance.now();
+      const line = new THREE.LineSegments(
+        geometry,
         material,
       );
       fiberGroup.add(line);
+      perf.objectMs += performance.now() - lineStart;
     });
 
     if (baseSet.kind === "curve") {
-      const material = createSurfaceMaterial(
+      const materialStart = performance.now();
+      const materials = createSurfaceMaterial(
         baseSet.colorA,
         baseSet.colorB,
         surfaceOpacity,
         surfaceStyleSelect.value,
         surfaceAlphaSelect.value,
         surfaceTextureSelect.value,
+        surfacePaletteSelect.value,
       );
-      const mesh = new THREE.Mesh(
-        buildSurfaceGeometry(baseSet.surfacePoints, projection, CONFIG.hopf, state.phase),
-        material,
-      );
-      surfaceGroup.add(mesh);
+      perf.objectMs += performance.now() - materialStart;
+
+      const geometryStart = performance.now();
+      const geometry = buildSurfaceGeometry(baseSet.surfacePoints, projection, CONFIG.hopf, state.phase);
+      perf.surfaceGeometryMs += performance.now() - geometryStart;
+
+      const meshStart = performance.now();
+      const surfaceMaterials = Array.isArray(materials) ? materials : [materials];
+      surfaceMaterials.forEach((material, index) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = index;
+        surfaceGroup.add(mesh);
+      });
       surfaceCount += 1;
+      perf.objectMs += performance.now() - meshStart;
     }
   }
 
+  const visibilityStart = performance.now();
   fiberGroup.visible = showFibersInput.checked;
   surfaceGroup.visible = showSurfaceInput.checked && surfaceCount > 0;
   baseGroup.visible = showBaseInput.checked;
@@ -334,6 +412,29 @@ function rebuildVisualization() {
   statsText.textContent = buildMode === "all"
     ? `${totalFibers} fibers, ${surfaceCount} surfaces`
     : `${visibleBuildSegmentCount()} / ${segmentCount} S2 segments`;
+  perf.objectMs += performance.now() - visibilityStart;
+  perf.rebuildTotalMs = performance.now() - rebuildStart;
+  updatePerfReadout();
+}
+
+function populateSectionSelect() {
+  const categoryGroups = new Map();
+
+  for (const preset of SECTION_PRESETS) {
+    const category = preset.category ?? "Sections";
+    let parent = categoryGroups.get(category);
+    if (!parent) {
+      parent = document.createElement("optgroup");
+      parent.label = category;
+      categoryGroups.set(category, parent);
+      sectionSelect.append(parent);
+    }
+
+    const option = document.createElement("option");
+    option.value = preset.id;
+    option.textContent = preset.label;
+    parent.append(option);
+  }
 }
 
 function countBuildSegments(baseSets) {
@@ -356,6 +457,8 @@ function resetBuildStateIfNeeded(presetId, mode, segmentCount) {
   state.orderedVisibleSegments = 1;
   state.randomSegmentCount = Math.min(segmentCount, Math.max(1, Math.round(segmentCount * 0.4)));
   state.randomVisibleSegments = new Set();
+  state.scanProgress = 0;
+  state.lastVisibleBuildSegments = mode === "all" ? segmentCount : 0;
 
   const initialKeys = Array.from({ length: segmentCount }, (_, index) => index);
   shuffleInPlace(initialKeys);
@@ -366,12 +469,12 @@ function resetBuildStateIfNeeded(presetId, mode, segmentCount) {
 
 function applySectionBuildMode(baseSets, mode) {
   if (mode === "all") {
+    state.lastVisibleBuildSegments = countBuildSegments(baseSets);
     return baseSets;
   }
 
-  const selected = mode === "ordered"
-    ? makeOrderedSegmentSet(baseSets, state.orderedVisibleSegments)
-    : state.randomVisibleSegments;
+  const selected = makeSelectedSegmentSet(baseSets, mode);
+  state.lastVisibleBuildSegments = selected.size;
   const result = [];
   let segmentCursor = 0;
 
@@ -427,6 +530,23 @@ function applySectionBuildMode(baseSets, mode) {
   return result;
 }
 
+function makeSelectedSegmentSet(baseSets, mode) {
+  if (mode === "ordered") {
+    return makeOrderedSegmentSet(baseSets, state.orderedVisibleSegments);
+  }
+  if (mode === "random") {
+    return state.randomVisibleSegments;
+  }
+  if (mode === "scanNorthSouth") {
+    return makeNorthSouthScanSegmentSet(baseSets);
+  }
+  if (mode === "scanEastWest") {
+    return makeLongitudeScanSegmentSet(baseSets);
+  }
+
+  return new Set();
+}
+
 function makeOrderedSegmentSet(baseSets, visibleCount) {
   const selected = new Set();
   const total = countBuildSegments(baseSets);
@@ -446,13 +566,7 @@ function pickVisiblePointsFromRun(points) {
 }
 
 function visibleBuildSegmentCount() {
-  if (sectionBuildSelect.value === "ordered") {
-    return state.orderedVisibleSegments;
-  }
-  if (sectionBuildSelect.value === "random") {
-    return state.randomVisibleSegments.size;
-  }
-  return 0;
+  return state.lastVisibleBuildSegments;
 }
 
 function stepSectionBuildAnimation() {
@@ -467,17 +581,110 @@ function stepSectionBuildAnimation() {
     count,
     CONFIG.hopf.curveSamples,
     CONFIG.hopf.basePoleMargin,
+    CONFIG.hopf.maxBaseSegmentChord,
   );
   const segmentCount = countBuildSegments(baseSets);
   resetBuildStateIfNeeded(state.preset.id, mode, segmentCount);
 
   if (mode === "ordered") {
     state.orderedVisibleSegments = (state.orderedVisibleSegments % Math.max(1, segmentCount)) + 1;
+  } else if (isScanBuildMode(mode)) {
+    state.scanProgress = (state.scanProgress + SCAN_PROGRESS_STEP) % 1;
   } else {
     stepRandomSegments(segmentCount);
   }
 
   rebuildVisualization();
+}
+
+function isScanBuildMode(mode) {
+  return mode === "scanNorthSouth" || mode === "scanEastWest";
+}
+
+function makeNorthSouthScanSegmentSet(baseSets) {
+  const selected = new Set();
+  const center = 1.15 - state.scanProgress * 2.3;
+  const halfWidth = SCAN_BAND_HALF_WIDTH;
+  let segmentCursor = 0;
+
+  for (const baseSet of baseSets) {
+    if (baseSet.kind !== "curve") {
+      for (const point of baseSet.visibleFiberPoints) {
+        if (Math.abs(point.z - center) <= halfWidth) {
+          selected.add(segmentCursor);
+        }
+        segmentCursor += 1;
+      }
+      continue;
+    }
+
+    const segmentTotal = Math.max(1, baseSet.surfacePoints.length - 1);
+    for (let segmentIndex = 0; segmentIndex < segmentTotal; segmentIndex += 1) {
+      const midpoint = midpointOnSphere(
+        baseSet.surfacePoints[segmentIndex],
+        baseSet.surfacePoints[Math.min(segmentIndex + 1, baseSet.surfacePoints.length - 1)],
+      );
+      if (Math.abs(midpoint.z - center) <= halfWidth) {
+        selected.add(segmentCursor);
+      }
+      segmentCursor += 1;
+    }
+  }
+
+  return selected;
+}
+
+function makeLongitudeScanSegmentSet(baseSets) {
+  const selected = new Set();
+  const center = Math.PI - state.scanProgress * Math.PI * 2;
+  let segmentCursor = 0;
+
+  for (const baseSet of baseSets) {
+    if (baseSet.kind !== "curve") {
+      for (const point of baseSet.visibleFiberPoints) {
+        if (longitudeDistance(point, center) <= LONGITUDE_SCAN_HALF_WIDTH) {
+          selected.add(segmentCursor);
+        }
+        segmentCursor += 1;
+      }
+      continue;
+    }
+
+    const segmentTotal = Math.max(1, baseSet.surfacePoints.length - 1);
+    for (let segmentIndex = 0; segmentIndex < segmentTotal; segmentIndex += 1) {
+      const midpoint = midpointOnSphere(
+        baseSet.surfacePoints[segmentIndex],
+        baseSet.surfacePoints[Math.min(segmentIndex + 1, baseSet.surfacePoints.length - 1)],
+      );
+      if (longitudeDistance(midpoint, center) <= LONGITUDE_SCAN_HALF_WIDTH) {
+        selected.add(segmentCursor);
+      }
+      segmentCursor += 1;
+    }
+  }
+
+  return selected;
+}
+
+function longitudeDistance(point, center) {
+  const longitude = Math.atan2(point.y, point.x);
+  return Math.abs(wrapAngle(longitude - center));
+}
+
+function wrapAngle(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function midpointOnSphere(a, b) {
+  const x = (a.x + b.x) * 0.5;
+  const y = (a.y + b.y) * 0.5;
+  const z = (a.z + b.z) * 0.5;
+  const length = Math.hypot(x, y, z) || 1;
+  return {
+    x: x / length,
+    y: y / length,
+    z: z / length,
+  };
 }
 
 function stepRandomSegments(segmentCount) {
@@ -516,23 +723,36 @@ function shuffleInPlace(items) {
   }
 }
 
-function createSurfaceMaterial(colorA, colorB, opacity, style, alphaMode, textureName) {
+function createSurfaceMaterial(colorA, colorB, opacity, style, alphaMode, textureName, paletteName) {
   const resolvedOpacity = alphaMode === "opaque" ? 1 : opacity;
   const isOpaque = alphaMode === "opaque";
   const isTransparent = !isOpaque;
 
   if (style === "textured") {
     const texture = surfaceTextures[textureName] ?? surfaceTextures.weave;
-    return new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+    const surfaceColor = new THREE.Color(colorA).lerp(new THREE.Color(colorB), 0.12);
+    const { frontColor, backColor } = makeSurfacePalette(surfaceColor, paletteName);
+    const shared = {
       map: texture,
-      side: THREE.DoubleSide,
       transparent: false,
       opacity: 1,
-      roughness: 0.64,
+      roughness: 0.58,
       metalness: 0.02,
       depthWrite: true,
-    });
+    };
+
+    return [
+      new THREE.MeshStandardMaterial({
+        ...shared,
+        color: frontColor,
+        side: THREE.FrontSide,
+      }),
+      new THREE.MeshStandardMaterial({
+        ...shared,
+        color: backColor,
+        side: THREE.BackSide,
+      }),
+    ];
   }
 
   if (style === "glass") {
@@ -685,6 +905,54 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
+function makeSurfacePalette(color, paletteName) {
+  const hsl = {};
+  color.getHSL(hsl);
+
+  if (paletteName === "split") {
+    return {
+      frontColor: makeVividSurfaceColor(color, 0.04, 0.92, 0.58),
+      backColor: makeVividSurfaceColor(color, 0.42, 0.84, 0.56),
+    };
+  }
+
+  if (paletteName === "triad") {
+    return {
+      frontColor: makeVividSurfaceColor(color, 1 / 3, 0.9, 0.57),
+      backColor: makeVividSurfaceColor(color, 2 / 3, 0.9, 0.55),
+    };
+  }
+
+  if (paletteName === "thermal") {
+    return {
+      frontColor: new THREE.Color().setHSL(0.06 + hsl.h * 0.08, 0.92, 0.58),
+      backColor: new THREE.Color().setHSL(0.56 + hsl.h * 0.08, 0.74, 0.54),
+    };
+  }
+
+  if (paletteName === "spectral") {
+    return {
+      frontColor: makeVividSurfaceColor(color, 0.16, 0.96, 0.6),
+      backColor: makeVividSurfaceColor(color, 0.64, 0.88, 0.58),
+    };
+  }
+
+  return {
+    frontColor: makeVividSurfaceColor(color, 0, 0.92, 0.58),
+    backColor: makeVividSurfaceColor(color, 0.5, 0.88, 0.56),
+  };
+}
+
+function makeVividSurfaceColor(color, hueShift, saturation = 0.9, lightness = 0.56) {
+  const hsl = {};
+  color.getHSL(hsl);
+  return new THREE.Color().setHSL(
+    (hsl.h + hueShift) % 1,
+    THREE.MathUtils.clamp(Math.max(hsl.s, saturation), 0, 1),
+    THREE.MathUtils.clamp(Math.max(hsl.l, lightness), 0, 0.74),
+  );
+}
+
 function resetView() {
   rig.position.set(0, 0, 0);
   rig.rotation.set(0, 0, 0);
@@ -708,6 +976,13 @@ function stopRendering() {
 }
 
 function render(time) {
+  const frameStart = performance.now();
+  if (perf.lastFrameTime > 0) {
+    perf.frameMs = time - perf.lastFrameTime;
+    perf.fps = perf.frameMs > 0 ? 1000 / perf.frameMs : 0;
+  }
+  perf.lastFrameTime = time;
+
   for (const material of liveSurfaceMaterials) {
     material.uniforms.time.value = state.phase;
   }
@@ -723,7 +998,7 @@ function render(time) {
     }
   }
 
-  if (!state.paused && sectionBuildSelect.value !== "all" && time - state.lastBuildStep > 620) {
+  if (!state.paused && shouldStepSectionBuild(time)) {
     state.lastBuildStep = time;
     stepSectionBuildAnimation();
   }
@@ -731,7 +1006,42 @@ function render(time) {
   updateVrControllerControls();
   controls.update();
   syncBaseInsetOrientation();
+  perf.updateMs = performance.now() - frameStart;
+
+  const renderStart = performance.now();
   renderer.render(scene, camera);
+  perf.renderMs = performance.now() - renderStart;
+
+  if (time - perf.lastDisplayUpdate > 250) {
+    perf.lastDisplayUpdate = time;
+    updatePerfReadout();
+  }
+}
+
+function updatePerfReadout() {
+  if (!perfText) {
+    return;
+  }
+
+  perfText.textContent = [
+    `rebuild ${formatMs(perf.rebuildTotalMs)} | sample ${formatMs(perf.sampleMs)} | clear ${formatMs(perf.clearMs)}`,
+    `geom fiber ${formatMs(perf.fiberGeometryMs)} | surface ${formatMs(perf.surfaceGeometryMs)} | objects ${formatMs(perf.objectMs)}`,
+    `frame ${formatMs(perf.frameMs)} (${Math.round(perf.fps)} fps) | update ${formatMs(perf.updateMs)} | render ${formatMs(perf.renderMs)}`,
+  ].join("\n");
+}
+
+function formatMs(value) {
+  return `${value.toFixed(value < 10 ? 1 : 0)}ms`;
+}
+
+function shouldStepSectionBuild(time) {
+  const mode = sectionBuildSelect.value;
+  if (mode === "all") {
+    return false;
+  }
+
+  const interval = isScanBuildMode(mode) ? SCAN_STEP_MS : BUILD_STEP_MS;
+  return time - state.lastBuildStep > interval;
 }
 
 async function enterVr() {
@@ -900,6 +1210,7 @@ function syncBaseInsetOrientation() {
   projectionSelect,
   surfaceStyleSelect,
   surfaceTextureSelect,
+  surfacePaletteSelect,
   surfaceAlphaSelect,
   sectionBuildSelect,
   fiberCountInput,

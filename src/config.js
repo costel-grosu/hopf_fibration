@@ -8,8 +8,10 @@ export const CONFIG = {
   hopf: {
     fiberSegments: 168,
     curveSamples: 44,
+    maxBaseSegmentChord: 0.16,
     maxVisibleFibers: 96,
     basePoleMargin: 0.34,
+    projectionClipDenominator: 0.08,
     perspectiveDistance: 2.75,
     projectionScale: 2.2,
   },
@@ -23,6 +25,7 @@ export const SECTION_PRESETS = [
   {
     id: "latitude",
     label: "Latitude ring",
+    category: "Geometry",
     description: "Fibers over a latitude ring on S2",
     kind: "curves",
     curves: [latitudeCurve(Math.PI * 0.38, 0x45d0b5, 0xffc857)],
@@ -30,6 +33,7 @@ export const SECTION_PRESETS = [
   {
     id: "latitudes",
     label: "Stacked latitude rings",
+    category: "Geometry",
     description: "Several parallel rings on S2 lifting into nested fiber tori",
     kind: "curves",
     curves: [
@@ -43,6 +47,7 @@ export const SECTION_PRESETS = [
   {
     id: "longitude",
     label: "Longitude arc",
+    category: "Geometry",
     description: "A meridian on S2 lifted into a ruled torus-like sheet",
     kind: "curves",
     curves: [longitudeCurve(Math.PI * 0.18, 0xe55d87, 0x45d0b5)],
@@ -50,6 +55,7 @@ export const SECTION_PRESETS = [
   {
     id: "longitudes",
     label: "Rotated longitude arcs",
+    category: "Geometry",
     description: "A fan of meridians showing repeated ruled Hopf sheets",
     kind: "curves",
     curves: [
@@ -64,6 +70,7 @@ export const SECTION_PRESETS = [
   {
     id: "spiral",
     label: "Base spiral",
+    category: "Geometry",
     description: "A spiral path on S2 showing a twisting fiber sheet",
     kind: "curves",
     curves: [spiralCurve(5.5, 0.18, 0x7dd3fc, 0xf08a4b)],
@@ -71,6 +78,7 @@ export const SECTION_PRESETS = [
   {
     id: "braidedSpirals",
     label: "Braided spirals",
+    category: "Geometry",
     description: "Three phase-shifted S2 spirals lifting into interleaved sheets",
     kind: "curves",
     curves: [
@@ -82,6 +90,7 @@ export const SECTION_PRESETS = [
   {
     id: "smallCircles",
     label: "Tilted small circles",
+    category: "Geometry",
     description: "Offset circles on S2, tilted against the main latitude frame",
     kind: "curves",
     curves: [
@@ -93,6 +102,7 @@ export const SECTION_PRESETS = [
   {
     id: "figureEight",
     label: "Figure-eight loop",
+    category: "Geometry",
     description: "A self-crossing-looking path on S2 with a twisting lifted surface",
     kind: "curves",
     curves: [
@@ -111,6 +121,7 @@ export const SECTION_PRESETS = [
   {
     id: "scattered",
     label: "Scattered points",
+    category: "Geometry",
     description: "Separate Hopf fibers over a Fibonacci sample on S2",
     kind: "points",
     colorA: 0xa5e65a,
@@ -119,6 +130,7 @@ export const SECTION_PRESETS = [
   {
     id: "bandsAndDots",
     label: "Bands and polar dots",
+    category: "Geometry",
     description: "Two latitude bands plus point fibers near the poles",
     kind: "mixed",
     curves: [
@@ -135,6 +147,92 @@ export const SECTION_PRESETS = [
     ],
     colorA: 0xf26d6d,
     colorB: 0xa5e65a,
+  },
+  {
+    id: "physicsLinkedFieldLines",
+    label: "Linked field lines",
+    category: "Physics examples",
+    description: "Discrete Hopf fibers as pairwise linked magnetic or vortex lines",
+    kind: "mixed",
+    points: [
+      sphericalPoint(Math.PI * 0.5, 0),
+      sphericalPoint(Math.PI * 0.5, Math.PI * 0.5),
+      sphericalPoint(Math.PI * 0.5, Math.PI),
+      sphericalPoint(Math.PI * 0.5, Math.PI * 1.5),
+      sphericalPoint(Math.PI * 0.34, Math.PI * 0.25),
+      sphericalPoint(Math.PI * 0.66, Math.PI * 1.25),
+    ],
+    colorA: 0x7dd3fc,
+    colorB: 0xffc857,
+  },
+  {
+    id: "physicsFluxTubeTorus",
+    label: "Flux tube torus",
+    category: "Physics examples",
+    description: "A narrow latitude band lifting to a Hopf torus, like an idealized flux tube",
+    kind: "curves",
+    curves: [
+      latitudeCurve(Math.PI * 0.43, 0x45d0b5, 0xffc857),
+      latitudeCurve(Math.PI * 0.5, 0xffc857, 0xf26d6d),
+      latitudeCurve(Math.PI * 0.57, 0xf26d6d, 0x7dd3fc),
+    ],
+  },
+  {
+    id: "physicsBerryPhaseLoop",
+    label: "Berry phase loop",
+    category: "Physics examples",
+    description: "A closed Bloch-sphere path whose lifted fibers emphasize accumulated U(1) phase",
+    kind: "curves",
+    curves: [
+      latitudeCurve(Math.PI * 0.28, 0xb99cff, 0x7dd3fc),
+      tiltedCircleCurve(0.34, Math.PI * 0.34, Math.PI * 0.1, 0x7dd3fc, 0xffc857),
+    ],
+  },
+  {
+    id: "physicsHelicityBraid",
+    label: "Helicity braid",
+    category: "Physics examples",
+    description: "Counter-wound base spirals suggesting helical field-line twist and helicity",
+    kind: "curves",
+    curves: [
+      spiralCurve(6.5, 0, 0x45d0b5, 0xffc857),
+      spiralCurve(-6.5, Math.PI * 0.66, 0xff6f91, 0x7dd3fc),
+      spiralCurve(4.25, Math.PI * 1.32, 0xa5e65a, 0xb99cff),
+    ],
+  },
+  {
+    id: "physicsHopfionShells",
+    label: "Hopfion shells",
+    category: "Physics examples",
+    description: "Nested preimage loops for a Hopfion-like topological field texture",
+    kind: "mixed",
+    curves: [
+      latitudeCurve(Math.PI * 0.24, 0x7dd3fc, 0x45d0b5),
+      latitudeCurve(Math.PI * 0.4, 0x45d0b5, 0xffc857),
+      latitudeCurve(Math.PI * 0.6, 0xffc857, 0xf26d6d),
+      latitudeCurve(Math.PI * 0.76, 0xf26d6d, 0xb99cff),
+    ],
+    points: [
+      sphericalPoint(Math.PI * 0.5, Math.PI * 0.15),
+      sphericalPoint(Math.PI * 0.5, Math.PI * 1.15),
+    ],
+    colorA: 0xa5e65a,
+    colorB: 0xff6f91,
+  },
+  {
+    id: "physicsMonopolePatch",
+    label: "Monopole patch paths",
+    category: "Physics examples",
+    description: "Meridian paths and gauge-like latitude loops for Dirac-monopole intuition",
+    kind: "curves",
+    curves: [
+      longitudeCurve(0, 0xffc857, 0x45d0b5),
+      longitudeCurve(Math.PI * 0.5, 0x45d0b5, 0x7dd3fc),
+      longitudeCurve(Math.PI, 0x7dd3fc, 0xb99cff),
+      longitudeCurve(Math.PI * 1.5, 0xb99cff, 0xf26d6d),
+      latitudeCurve(Math.PI * 0.3, 0xf26d6d, 0xffc857),
+      latitudeCurve(Math.PI * 0.7, 0xa5e65a, 0x7dd3fc),
+    ],
   },
 ];
 

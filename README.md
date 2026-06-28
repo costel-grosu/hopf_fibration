@@ -26,33 +26,49 @@ renders:
 
 ## HUD
 
-- Section picker: single rings/arcs, stacked latitude rings, rotated longitude arcs,
-  braided spirals, tilted small circles, a figure-eight loop, scattered points,
-  and mixed bands/dots.
+- Section picker: geometry examples plus physics examples for linked field
+  lines, flux-tube tori, Berry phase loops, helicity braids, Hopfion-like
+  shells, and monopole patch paths.
 - Projection picker: stereographic or perspective.
 - Surface style picker: solid, textured opaque, glass, animated bands, normal colors,
   or wire surface. The default is textured opaque.
 - Surface texture picker: woven grid, contour bands, or speckled grain.
   The default texture is speckled grain.
+- Surface palette picker: complement, split-complement, triadic, thermal/cool,
+  or spectral face-color pairs.
+- Textured opaque surfaces tint the texture with bright face colors: one side
+  uses the section hue and the other uses the opposite hue. On Moebius-like
+  lifted surfaces, the visible stitch is left visible as topology.
 - Surface alpha picker: auto, opaque, or transparent.
 - Section build picker: show all `S2` base segments, grow them in order, or
-  randomly add/remove segments over time. Random mode starts with 40% of the
-  available segments selected.
+  animate them by random changes or moving `S2` scan bands. Random mode starts
+  with 40% of the available segments selected. Scan modes use a broad moving
+  band with shorter steps for smoother motion; east-west scanning uses a
+  longitude band, like time zones on Earth.
 - Fiber count slider.
 - Surface opacity slider.
 - Toggles for fibers, lifted surface, base sphere, depth cues, and animation.
-  Animation starts disabled.
+  Depth cues and animation start disabled.
+- Bottom-right performance readout: rebuild totals, sampling, fiber/surface
+  geometry, object construction, frame time, update time, and renderer draw time.
 
 ## Current Default Configuration (`src/config.js`)
 
 - Camera starts at `[0, 1.15, 7.5]` with a 50 degree field of view.
 - Fibers use 168 samples per circle.
-- Curve sections use 44 base samples for surface generation.
+- Curve sections start with 44 base samples for surface generation, then
+  adaptively subdivide until neighboring `S2` samples are no farther apart than
+  a `0.16` chord length.
 - Multi-curve sections split the requested fiber count across each base curve.
-- Base samples are kept at least `0.34` radians away from the `S2` poles to
-  reduce stereographic blow-ups and clipping.
+- Base samples inside `0.34` radians of the `S2` poles are clipped away to
+  reduce stereographic blow-ups. Curves that cross the clipped caps are split
+  into open runs instead of being clamped onto the cap boundary.
+- Stereographic projection samples whose denominator falls below `0.08` are
+  omitted, so fibers and surfaces open at the projection clip instead of being
+  flattened onto an artificial closing shell.
 - Perspective projection uses a 4D camera distance of `2.75`.
 - WebXR starts the visualization smaller and in front of the viewer.
+- Default section is `Rotated longitude arcs`.
 
 ## Rendering Notes
 
@@ -67,6 +83,21 @@ renders:
   flow over the surface, while normal colors emphasize local orientation.
 - The textured opaque style uses procedural canvas textures, so it does not need
   external image assets.
+
+## Physics Examples
+
+- `Linked field lines`: separate fibers over selected `S2` points. Any two
+  distinct Hopf fibers link once, which is the visual core of Hopf helicity.
+- `Flux tube torus`: nearby latitude rings lifting to nested Hopf tori, useful
+  as an idealized magnetic or vortex flux tube.
+- `Berry phase loop`: closed paths on the Bloch sphere, emphasizing the `U(1)`
+  fiber phase accumulated over a base-space loop.
+- `Helicity braid`: counter-wound spirals that suggest twisted field-line
+  bundles and helicity.
+- `Hopfion shells`: nested preimage loops for a Hopfion-like topological field
+  texture.
+- `Monopole patch paths`: meridians plus latitude loops, useful for intuition
+  around Dirac-monopole gauge patches on `S2`.
 
 ## Project Structure
 

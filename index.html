@@ -63,6 +63,17 @@
           </label>
 
           <label>
+            Surface palette
+            <select id="surfacePaletteSelect">
+              <option value="complement" selected>Complement</option>
+              <option value="split">Split complement</option>
+              <option value="triad">Triadic</option>
+              <option value="thermal">Thermal/cool</option>
+              <option value="spectral">Spectral</option>
+            </select>
+          </label>
+
+          <label>
             Surface alpha
             <select id="surfaceAlphaSelect">
               <option value="auto">Auto</option>
@@ -77,6 +88,8 @@
               <option value="all">All segments</option>
               <option value="ordered">Build in order</option>
               <option value="random">Random add/remove</option>
+              <option value="scanNorthSouth">Scan north to south</option>
+              <option value="scanEastWest">Scan east to west</option>
             </select>
           </label>
 
@@ -95,7 +108,7 @@
           <label><input id="showFibers" type="checkbox" checked /> Fibers</label>
           <label><input id="showSurface" type="checkbox" checked /> Surface</label>
           <label><input id="showBase" type="checkbox" checked /> Base sphere</label>
-          <label><input id="showDepth" type="checkbox" checked /> Depth cues</label>
+          <label><input id="showDepth" type="checkbox" /> Depth cues</label>
           <label><input id="animatePhase" type="checkbox" /> Animate</label>
         </div>
 
@@ -107,8 +120,11 @@
       </section>
 
       <aside class="readout" aria-label="Current projection details">
-        <span id="projectionBadge">stereographic</span>
-        <span id="statsText">0 fibers</span>
+        <span class="readout__summary">
+          <span id="projectionBadge">stereographic</span>
+          <span id="statsText">0 fibers</span>
+        </span>
+        <span id="perfText" class="readout__perf">perf pending</span>
       </aside>
 
       <aside id="errorPanel" class="error-panel" hidden></aside>
@@ -128,6 +144,6 @@
         panel.textContent = `Async error: ${event.reason?.message ?? event.reason}`;
       });
     </script>
-    <script type="module" src="./src/main.js?v=20260627-18"></script>
+    <script type="module" src="./src/main.js?v=20260627-35"></script>
   </body>
 </html>

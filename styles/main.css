@@ -160,8 +160,9 @@ input[type="range"] {
   right: 18px;
   bottom: 18px;
   display: flex;
-  gap: 8px;
-  align-items: center;
+  flex-direction: column;
+  gap: 5px;
+  align-items: flex-start;
   padding: 9px 10px;
   border-radius: 6px;
   border: 1px solid rgba(238, 243, 244, 0.13);
@@ -171,8 +172,24 @@ input[type="range"] {
   backdrop-filter: blur(14px);
 }
 
-.readout span:first-child {
+.readout__summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.readout__summary span:first-child {
   color: #89e8d3;
+}
+
+.readout__perf {
+  max-width: min(420px, calc(100vw - 40px));
+  color: #aebdb9;
+  font-family:
+    "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre-wrap;
 }
 
 .error-panel {
