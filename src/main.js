@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-35";
+import { CONFIG, SECTION_PRESETS } from "./config.js?v=20260627-43";
 import {
   buildFiberGeometry,
   buildSurfaceGeometry,
   samplePresetBaseSets,
-} from "./hopf_math.js?v=20260627-35";
+} from "./hopf_math.js?v=20260627-43";
 
 const errorPanel = document.querySelector("#errorPanel");
 
@@ -34,7 +34,7 @@ renderer.xr.enabled = true;
 renderer.xr.setFoveation?.(0);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x090a0d, 0.035);
+scene.fog = new THREE.FogExp2(0xffffff, 0.035);
 
 const camera = new THREE.PerspectiveCamera(
   CONFIG.camera.fov,
@@ -137,6 +137,7 @@ const perf = {
   surfaceGeometryMs: 0,
   objectMs: 0,
   rebuildTotalMs: 0,
+  triangleCount: 0,
   updateMs: 0,
   renderMs: 0,
   frameMs: 0,
@@ -147,8 +148,6 @@ const perf = {
 const BUILD_STEP_MS = 620;
 const SCAN_STEP_MS = 300;
 const SCAN_PROGRESS_STEP = 0.008;
-const SCAN_BAND_HALF_WIDTH = 0.34;
-const LONGITUDE_SCAN_HALF_WIDTH = 0.42;
 
 for (const [index, controller] of xrControllers.entries()) {
   controller.userData.xrIndex = index;
@@ -187,16 +186,14 @@ for (const [index, controller] of xrControllers.entries()) {
 const baseSphere = new THREE.Mesh(
   new THREE.SphereGeometry(1, 48, 24),
   new THREE.MeshBasicMaterial({
-    color: 0x24484f,
+    color: 0x1b3034,
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.34,
     depthTest: false,
     depthWrite: false,
   }),
 );
 baseSphere.scale.setScalar(0.86);
-baseSphere.renderOrder = 20;
-baseSphere.frustumCulled = false;
 baseGroup.add(baseSphere);
 
 const baseWire = new THREE.LineSegments(
@@ -210,8 +207,6 @@ const baseWire = new THREE.LineSegments(
   }),
 );
 baseWire.position.copy(baseSphere.position);
-baseWire.renderOrder = 21;
-baseWire.frustumCulled = false;
 baseGroup.add(baseWire);
 baseGroup.add(baseTraceGroup);
 positionBaseInset();
@@ -249,8 +244,9 @@ function clearGroup(group) {
   }
 }
 
-function makeBaseTraces(baseSets) {
+function makeBaseTraces(baseSets, paletteContext) {
   clearGroup(baseTraceGroup);
+  let surfaceIndex = 0;
 
   for (const baseSet of baseSets) {
     const color = baseSet.colorB ?? baseSet.colorA;
@@ -263,21 +259,20 @@ function makeBaseTraces(baseSets) {
       );
     }
 
-    const pointGeometry = new THREE.BufferGeometry();
-    pointGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    const points = new THREE.Points(
-      pointGeometry,
-      new THREE.PointsMaterial({
-        color,
-        size: 0.045,
-        sizeAttenuation: true,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
-    points.renderOrder = 21;
-    points.frustumCulled = false;
-    baseTraceGroup.add(points);
+    if (baseSet.kind === "curve" && surfaceStyleSelect.value === "textured") {
+      const surfaceColor = new THREE.Color(baseSet.colorA).lerp(new THREE.Color(baseSet.colorB), 0.12);
+      const { frontColor, backColor } = makeSurfacePalette(
+        surfaceColor,
+        surfacePaletteSelect.value,
+        surfaceIndex,
+        paletteContext,
+      );
+      addBaseTracePoints(positions, backColor, 0.034, 20);
+      addBaseTracePoints(scaleBasePositions(positions, 1.028), frontColor, 0.05, 21);
+      surfaceIndex += 1;
+    } else {
+      addBaseTracePoints(positions, color, 0.045, 21);
+    }
 
     if (baseSet.kind === "curve" && baseSet.surfacePoints.length > 2) {
       const linePositions = [];
@@ -301,11 +296,41 @@ function makeBaseTraces(baseSets) {
           depthWrite: false,
         }),
       );
-      line.renderOrder = 22;
-      line.frustumCulled = false;
       baseTraceGroup.add(line);
     }
   }
+}
+
+function addBaseTracePoints(positions, color, size, renderOrder) {
+  const pointGeometry = new THREE.BufferGeometry();
+  pointGeometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  const points = new THREE.Points(
+    pointGeometry,
+    new THREE.PointsMaterial({
+      color,
+      size,
+      sizeAttenuation: true,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
+  points.renderOrder = renderOrder;
+  baseTraceGroup.add(points);
+}
+
+function scaleBasePositions(positions, scale) {
+  const scaled = [];
+  for (let index = 0; index < positions.length; index += 3) {
+    const x = positions[index] - baseSphere.position.x;
+    const y = positions[index + 1] - baseSphere.position.y;
+    const z = positions[index + 2] - baseSphere.position.z;
+    scaled.push(
+      baseSphere.position.x + x * scale,
+      baseSphere.position.y + y * scale,
+      baseSphere.position.z + z * scale,
+    );
+  }
+  return scaled;
 }
 
 function rebuildVisualization() {
@@ -336,11 +361,14 @@ function rebuildVisualization() {
   perf.fiberGeometryMs = 0;
   perf.surfaceGeometryMs = 0;
   perf.objectMs = 0;
+  perf.triangleCount = 0;
   let totalFibers = 0;
   let surfaceCount = 0;
+  const paletteContext = { usedHues: [] };
+  const basePaletteContext = { usedHues: [] };
 
   const baseTraceStart = performance.now();
-  makeBaseTraces(displayBaseSets);
+  makeBaseTraces(displayBaseSets, basePaletteContext);
   perf.objectMs += performance.now() - baseTraceStart;
 
   for (const baseSet of displayBaseSets) {
@@ -378,6 +406,8 @@ function rebuildVisualization() {
       const materials = createSurfaceMaterial(
         baseSet.colorA,
         baseSet.colorB,
+        surfaceCount,
+        paletteContext,
         surfaceOpacity,
         surfaceStyleSelect.value,
         surfaceAlphaSelect.value,
@@ -388,6 +418,7 @@ function rebuildVisualization() {
 
       const geometryStart = performance.now();
       const geometry = buildSurfaceGeometry(baseSet.surfacePoints, projection, CONFIG.hopf, state.phase);
+      perf.triangleCount += geometry.index ? geometry.index.count / 3 : 0;
       perf.surfaceGeometryMs += performance.now() - geometryStart;
 
       const meshStart = performance.now();
@@ -457,7 +488,7 @@ function resetBuildStateIfNeeded(presetId, mode, segmentCount) {
   state.orderedVisibleSegments = 1;
   state.randomSegmentCount = Math.min(segmentCount, Math.max(1, Math.round(segmentCount * 0.4)));
   state.randomVisibleSegments = new Set();
-  state.scanProgress = 0;
+  state.scanProgress = 0.25;
   state.lastVisibleBuildSegments = mode === "all" ? segmentCount : 0;
 
   const initialKeys = Array.from({ length: segmentCount }, (_, index) => index);
@@ -603,14 +634,12 @@ function isScanBuildMode(mode) {
 
 function makeNorthSouthScanSegmentSet(baseSets) {
   const selected = new Set();
-  const center = 1.15 - state.scanProgress * 2.3;
-  const halfWidth = SCAN_BAND_HALF_WIDTH;
   let segmentCursor = 0;
 
   for (const baseSet of baseSets) {
     if (baseSet.kind !== "curve") {
       for (const point of baseSet.visibleFiberPoints) {
-        if (Math.abs(point.z - center) <= halfWidth) {
+        if (isInsideSweepWindow((1 - point.z) * 0.5)) {
           selected.add(segmentCursor);
         }
         segmentCursor += 1;
@@ -624,7 +653,7 @@ function makeNorthSouthScanSegmentSet(baseSets) {
         baseSet.surfacePoints[segmentIndex],
         baseSet.surfacePoints[Math.min(segmentIndex + 1, baseSet.surfacePoints.length - 1)],
       );
-      if (Math.abs(midpoint.z - center) <= halfWidth) {
+      if (isInsideSweepWindow((1 - midpoint.z) * 0.5)) {
         selected.add(segmentCursor);
       }
       segmentCursor += 1;
@@ -636,13 +665,12 @@ function makeNorthSouthScanSegmentSet(baseSets) {
 
 function makeLongitudeScanSegmentSet(baseSets) {
   const selected = new Set();
-  const center = Math.PI - state.scanProgress * Math.PI * 2;
   let segmentCursor = 0;
 
   for (const baseSet of baseSets) {
     if (baseSet.kind !== "curve") {
       for (const point of baseSet.visibleFiberPoints) {
-        if (longitudeDistance(point, center) <= LONGITUDE_SCAN_HALF_WIDTH) {
+        if (isInsideSweepWindow(normalizedLongitude(point))) {
           selected.add(segmentCursor);
         }
         segmentCursor += 1;
@@ -656,7 +684,7 @@ function makeLongitudeScanSegmentSet(baseSets) {
         baseSet.surfacePoints[segmentIndex],
         baseSet.surfacePoints[Math.min(segmentIndex + 1, baseSet.surfacePoints.length - 1)],
       );
-      if (longitudeDistance(midpoint, center) <= LONGITUDE_SCAN_HALF_WIDTH) {
+      if (isInsideSweepWindow(normalizedLongitude(midpoint))) {
         selected.add(segmentCursor);
       }
       segmentCursor += 1;
@@ -666,13 +694,15 @@ function makeLongitudeScanSegmentSet(baseSets) {
   return selected;
 }
 
-function longitudeDistance(point, center) {
-  const longitude = Math.atan2(point.y, point.x);
-  return Math.abs(wrapAngle(longitude - center));
+function isInsideSweepWindow(position) {
+  if (state.scanProgress < 0.5) {
+    return position <= state.scanProgress * 2;
+  }
+  return position >= (state.scanProgress - 0.5) * 2;
 }
 
-function wrapAngle(angle) {
-  return Math.atan2(Math.sin(angle), Math.cos(angle));
+function normalizedLongitude(point) {
+  return (Math.atan2(point.y, point.x) + Math.PI) / (Math.PI * 2);
 }
 
 function midpointOnSphere(a, b) {
@@ -723,7 +753,7 @@ function shuffleInPlace(items) {
   }
 }
 
-function createSurfaceMaterial(colorA, colorB, opacity, style, alphaMode, textureName, paletteName) {
+function createSurfaceMaterial(colorA, colorB, surfaceIndex, paletteContext, opacity, style, alphaMode, textureName, paletteName) {
   const resolvedOpacity = alphaMode === "opaque" ? 1 : opacity;
   const isOpaque = alphaMode === "opaque";
   const isTransparent = !isOpaque;
@@ -731,7 +761,7 @@ function createSurfaceMaterial(colorA, colorB, opacity, style, alphaMode, textur
   if (style === "textured") {
     const texture = surfaceTextures[textureName] ?? surfaceTextures.weave;
     const surfaceColor = new THREE.Color(colorA).lerp(new THREE.Color(colorB), 0.12);
-    const { frontColor, backColor } = makeSurfacePalette(surfaceColor, paletteName);
+    const { frontColor, backColor } = makeSurfacePalette(surfaceColor, paletteName, surfaceIndex, paletteContext);
     const shared = {
       map: texture,
       transparent: false,
@@ -905,9 +935,21 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function makeSurfacePalette(color, paletteName) {
+function makeSurfacePalette(color, paletteName, surfaceIndex, paletteContext) {
   const hsl = {};
   color.getHSL(hsl);
+
+  if (paletteName === "bandedComplement") {
+    return makeBandedPalette(surfaceIndex, paletteContext, [0.53, 0.1, 0.78, 0.32, 0.0, 0.62], 0.5, 0.92, 0.58);
+  }
+
+  if (paletteName === "bandedSplit") {
+    return makeBandedPalette(surfaceIndex, paletteContext, [0.56, 0.08, 0.72, 0.28, 0.9, 0.42], 0.42, 0.9, 0.58);
+  }
+
+  if (paletteName === "bandedTriad") {
+    return makeBandedPalette(surfaceIndex, paletteContext, [0.0, 0.18, 0.36, 0.54, 0.72, 0.88], 1 / 3, 0.9, 0.58);
+  }
 
   if (paletteName === "split") {
     return {
@@ -941,6 +983,59 @@ function makeSurfacePalette(color, paletteName) {
     frontColor: makeVividSurfaceColor(color, 0, 0.92, 0.58),
     backColor: makeVividSurfaceColor(color, 0.5, 0.88, 0.56),
   };
+}
+
+function makeBandedPalette(surfaceIndex, paletteContext, frontBands, backOffset, saturation, lightness) {
+  const usedHues = paletteContext.usedHues;
+  const frontHue = chooseSeparatedHue(frontBands, surfaceIndex, usedHues);
+  usedHues.push(frontHue);
+  const backHue = chooseSeparatedHue(
+    frontBands.map((hue) => wrapUnit(hue + backOffset)),
+    surfaceIndex,
+    usedHues,
+  );
+  usedHues.push(backHue);
+
+  return {
+    frontColor: hslColor(frontHue, saturation, lightness),
+    backColor: hslColor(backHue, saturation * 0.9, lightness * 0.96),
+  };
+}
+
+function chooseSeparatedHue(baseHues, surfaceIndex, usedHues) {
+  const goldenStep = 0.61803398875;
+  let bestHue = baseHues[surfaceIndex % baseHues.length];
+  let bestDistance = -1;
+
+  for (let attempt = 0; attempt < baseHues.length + 5; attempt += 1) {
+    const baseHue = baseHues[(surfaceIndex + attempt) % baseHues.length];
+    const hue = wrapUnit(baseHue + Math.floor(surfaceIndex / baseHues.length) * goldenStep);
+    const distance = usedHues.length === 0
+      ? 1
+      : Math.min(...usedHues.map((usedHue) => circularHueDistance(hue, usedHue)));
+    if (distance > bestDistance) {
+      bestHue = hue;
+      bestDistance = distance;
+    }
+    if (distance >= 0.18) {
+      return hue;
+    }
+  }
+
+  return bestHue;
+}
+
+function hslColor(hue, saturation, lightness) {
+  return new THREE.Color().setHSL(wrapUnit(hue), saturation, lightness);
+}
+
+function circularHueDistance(a, b) {
+  const distance = Math.abs(wrapUnit(a) - wrapUnit(b));
+  return Math.min(distance, 1 - distance);
+}
+
+function wrapUnit(value) {
+  return ((value % 1) + 1) % 1;
 }
 
 function makeVividSurfaceColor(color, hueShift, saturation = 0.9, lightness = 0.56) {
@@ -1025,13 +1120,18 @@ function updatePerfReadout() {
 
   perfText.textContent = [
     `rebuild ${formatMs(perf.rebuildTotalMs)} | sample ${formatMs(perf.sampleMs)} | clear ${formatMs(perf.clearMs)}`,
-    `geom fiber ${formatMs(perf.fiberGeometryMs)} | surface ${formatMs(perf.surfaceGeometryMs)} | objects ${formatMs(perf.objectMs)}`,
-    `frame ${formatMs(perf.frameMs)} (${Math.round(perf.fps)} fps) | update ${formatMs(perf.updateMs)} | render ${formatMs(perf.renderMs)}`,
+    `geom fiber ${formatMs(perf.fiberGeometryMs)} | surface ${formatMs(perf.surfaceGeometryMs)} | ${formatCount(perf.triangleCount)} tris`,
+    `objects ${formatMs(perf.objectMs)} | frame ${formatMs(perf.frameMs)} (${Math.round(perf.fps)} fps)`,
+    `update ${formatMs(perf.updateMs)} | render ${formatMs(perf.renderMs)}`,
   ].join("\n");
 }
 
 function formatMs(value) {
   return `${value.toFixed(value < 10 ? 1 : 0)}ms`;
+}
+
+function formatCount(value) {
+  return Math.round(value).toLocaleString("en-US");
 }
 
 function shouldStepSectionBuild(time) {
@@ -1068,8 +1168,10 @@ async function enterVr() {
       xrInputState.rotatingController = null;
       xrInputState.previousExitPressed = false;
       vrButton.textContent = "Enter VR";
+      positionBaseInset();
     });
     await renderer.xr.setSession(session);
+    positionBaseInset();
   } catch (error) {
     console.warn("Unable to start WebXR session", error);
     vrButton.textContent = "VR blocked";
@@ -1192,8 +1294,10 @@ function onResize() {
 }
 
 function positionBaseInset() {
-  const distance = 3.25;
-  const padding = window.innerWidth < 680 ? 0.58 : 0.68;
+  const inVr = renderer.xr.isPresenting;
+  const distance = inVr ? 2.55 : 3.25;
+  const padding = inVr ? 1.18 : window.innerWidth < 680 ? 0.58 : 0.68;
+  baseGroup.scale.setScalar(inVr ? 0.42 : 0.48);
   const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * distance;
   const halfWidth = halfHeight * camera.aspect;
   baseGroup.position.set(halfWidth - padding, halfHeight - padding, -distance);

@@ -299,8 +299,7 @@ function isInsidePoleClip(point, poleMargin) {
     return true;
   }
 
-  const minTheta = poleMargin;
   const maxTheta = Math.PI - poleMargin;
   const theta = Math.acos(THREE.MathUtils.clamp(point.z, -1, 1));
-  return theta >= minTheta && theta <= maxTheta;
+  return theta <= maxTheta;
 }
